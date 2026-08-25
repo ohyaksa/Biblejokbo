@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>성서 족보 인터랙티브 뷰어</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Vis Network (모바일 터치 & 그래프 최적화 라이브러리) -->
+  <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+  <style>
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+    #network-container { width: 100%; height: calc(100% - 60px); background: #f8fafc; }
+    .vis-network:focus { outline: none; }
+  </style>
+</head>
+<body class="flex flex-col bg-slate-50 select-none">
+
+  <!-- 상단 모바일 최적화 헤더 -->
+  <header className="h-[60px] bg-white border-b border-slate-200 px-3 flex items-center justify-between z-10">
+    <div>
+      <h1 class="text-sm font-bold text-slate-900 leading-tight">성서 족보 뷰어</h1>
+      <p class="text-[10px] text-slate-500">아담 ~ 예수 그리스도</p>
+    </div>
+
+    <!-- 모바일 액션 버튼 그룹 -->
+    <div class="flex items-center gap-1.5">
+      <select id="lineageFilter" class="text-xs bg-slate-100 border border-slate-300 rounded px-2 py-1 text-slate-700 font-medium">
+        <option value="all">전체 계보</option>
+        <option value="matthew">마태복음 (왕통)</option>
+        <option value="luke">누가복음 (직계)</option>
+      </select>
+      <button onclick="openAddModal()" class="bg-blue-600 text-white text-xs font-bold px-2.5 py-1.2 rounded shadow active:scale-95 transition">
+        + 인물 추가
+      </button>
+      <button onclick="exportData()" class="bg-slate-700 text-white text-xs px-2 py-1.2 rounded active:scale-95 transition">
+        저장/백업
+      </button>
+    </div>
+  </header>
+
+  <!-- 캔버스 영역 -->
+  <div id="network-container"></div>
+
+  <!-- 하단 상세 정보 카드 (모바일 바텀 시트) -->
+  <div id="detailPanel" class="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md p-4 rounded-t-2xl shadow-2xl border-t border-slate-200 transform translate-y-full transition-transform duration-300 z-30 max-h-[50vh] overflow-y-auto">
+    <div class="flex justify-between items-start">
+      <div>
+        <span id="detailEra" class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-600">ERA</span>
+        <h2 id="detailName" class="text-lg font-black text-slate-900 mt-1">인물 이름</h2>
+      </div>
+      <button onclick="closeDetail()" class="text-slate-400 hover:text-slate-700 p-1 font-bold text-base">✕</button>
+    </div>
+    <div class="mt-2 text-xs text-slate-600 space-y-1">
+      <p>• 대수: <span id="detailGen" class="font-semibold text-slate-800"></span></p>
+      <p>• 계보: <span id="detailLineage" class="font-semibold text-slate-800"></span></p>
+      <p>• 고유 ID: <span id="detailId" class="font-mono text-slate-500"></span></p>
+    </div>
+    <div class="mt-3 flex gap-2">
+      <button onclick="deleteCurrentNode()" class="w-full py-1.5 bg-rose-50 text-rose-600 border border-rose-200 rounded text-xs font-bold active:bg-rose-100">
+        인물 삭제
+      </button>
+    </div>
+  </div>
+
+  <!-- 인물 추가 모달 -->
+  <div id="addModal" class="fixed inset-0 bg-black/40 backdrop-blur-sm hidden items-center justify-center p-4 z-40">
+    <div class="bg-white rounded-xl shadow-2xl p-4 w-full max-w-sm">
+      <h3 class="text-sm font-bold text-slate-900 mb-3">새 인물 추가</h3>
+      <div class="space-y-2 text-xs">
+        <div>
+          <label class="block text-slate-600 mb-1">인물 이름</label>
+          <input id="newPersonName" type="text" placeholder="예: 솔로몬" class="w-full border border-slate-300 rounded p-2 focus:ring-1 focus:ring-blue-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">부모 선택 (연결할 인물)</label>
+          <select id="parentSelect" class="w-full border border-slate-300 rounded p-2 text-slate-700 bg-white"></select>
+        </div>
+        <div>
+          <label class="block text-slate-600 mb-1">계보 소속</label>
+          <select id="newLineage" class="w-full border border-slate-300 rounded p-2 text-slate-700 bg-white">
+            <option value="common">공통 계보</option>
+            <option value="matthew">마태복음 (왕통)</option>
+            <option value="luke">누가복음</option>
+          </select>
+        </div>
+      </div>
+      <div class="mt-4 flex justify-end gap-2">
+        <button onclick="closeAddModal()" class="px-3 py-1.5 text-xs text-slate-600 bg-slate-100 rounded font-semibold">취소</button>
+        <button onclick="saveNewPerson()" class="px-3 py-1.5 text-xs text-white bg-blue-600 rounded font-semibold">추가하기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 자바스크립트 로직 -->
+  <script>
+    const defaultData = {
+      nodes: [
+        { id: "p01", name: "아담", gen: 1, era: "Antediluvian", lineage: "common" },
+        { id: "p02", name: "셋", gen: 2, era: "Antediluvian", lineage: "common" },
+        { id: "p03", name: "에노스", gen: 3, era: "Antediluvian", lineage: "common" },
+        { id: "p04", name: "게난", gen: 4, era: "Antediluvian", lineage: "common" },
+        { id: "p05", name: "마할랄렐", gen: 5, era: "Antediluvian", lineage: "common" },
+        { id: "p06", name: "야렛", gen: 6, era: "Antediluvian", lineage: "common" },
+        { id: "p07", name: "에녹", gen: 7, era: "Antediluvian", lineage: "common" },
+        { id: "p08", name: "므두셀라", gen: 8, era: "Antediluvian", lineage: "common" },
+        { id: "p09", name: "라멕", gen: 9, era: "Antediluvian", lineage: "common" },
+        { id: "p10", name: "노아", gen: 10, era: "Antediluvian", lineage: "common" },
+        { id: "p11", name: "셈", gen: 11, era: "Post-Flood", lineage: "common" },
+        { id: "p12", name: "아르박삿", gen: 12, era: "Post-Flood", lineage: "common" },
+        { id: "p13", name: "가이난", gen: 13, era: "Post-Flood", lineage: "common" },
+        { id: "p14", name: "셀라", gen: 14, era: "Post-Flood", lineage: "common" },
+        { id: "p15", name: "에벨", gen: 15, era: "Post-Flood", lineage: "common" },
+        { id: "p16", name: "벨렉", gen: 16, era: "Post-Flood", lineage: "common" },
+        { id: "p17", name: "르우", gen: 17, era: "Post-Flood", lineage: "common" },
+        { id: "p18", name: "스룩", gen: 18, era: "Post-Flood", lineage: "common" },
+        { id: "p19", name: "나홀", gen: 19, era: "Post-Flood", lineage: "common" },
+        { id: "p20", name: "데라", gen: 20, era: "Post-Flood", lineage: "common" },
+        { id: "p21", name: "아브라함", gen: 21, era: "Patriarchs", lineage: "common" },
+        { id: "p22", name: "이삭", gen: 22, era: "Patriarchs", lineage: "common" },
+        { id: "p23", name: "야곱", gen: 23, era: "Patriarchs", lineage: "common" },
+        { id: "p24", name: "유다", gen: 24, era: "Patriarchs", lineage: "common" },
+        { id: "p25", name: "베레스", gen: 25, era: "Egypt", lineage: "common" },
+        { id: "p26", name: "헤스론", gen: 26, era: "Egypt", lineage: "common" },
+        { id: "p27", name: "람", gen: 27, era: "Egypt", lineage: "common" },
+        { id: "p28", name: "아미나답", gen: 28, era: "Exodus", lineage: "common" },
+        { id: "p29", name: "나손", gen: 29, era: "Exodus", lineage: "common" },
+        { id: "p30", name: "살몬", gen: 30, era: "Judges", lineage: "common" },
+        { id: "p31", name: "보아스", gen: 31, era: "Judges", lineage: "common" },
+        { id: "p32", name: "오벳", gen: 32, era: "Judges", lineage: "common" },
+        { id: "p33", name: "이새", gen: 33, era: "Judges", lineage: "common" },
+        { id: "p34", name: "다윗", gen: 34, era: "Monarchy", lineage: "common" },
+        { id: "p35", name: "나단", gen: 35, era: "Monarchy", lineage: "luke" },
+        { id: "m35", name: "솔로몬", gen: 35, era: "Monarchy", lineage: "matthew" },
+        { id: "p75", name: "요셉", gen: 75, era: "Roman", lineage: "common" },
+        { id: "p76", name: "마리아", gen: 75, era: "Roman", lineage: "common" },
+        { id: "p77", name: "예수 그리스도", gen: 76, era: "Roman", lineage: "common" }
+      ],
+      edges: [
+        { from: "p01", to: "p02", type: "parent" }, { from: "p02", to: "p03", type: "parent" },
+        { from: "p03", to: "p04", type: "parent" }, { from: "p04", to: "p05", type: "parent" },
+        { from: "p05", to: "p06", type: "parent" }, { from: "p06", to: "p07", type: "parent" },
+        { from: "p07", to: "p08", type: "parent" }, { from: "p08", to: "p09", type: "parent" },
+        { from: "p09", to: "p10", type: "parent" }, { from: "p10", to: "p11", type: "parent" },
+        { from: "p11", to: "p12", type: "parent" }, { from: "p12", to: "p13", type: "parent" },
+        { from: "p13", to: "p14", type: "parent" }, { from: "p14", to: "p15", type: "parent" },
+        { from: "p15", to: "p16", type: "parent" }, { from: "p16", to: "p17", type: "parent" },
+        { from: "p17", to: "p18", type: "parent" }, { from: "p18", to: "p19", type: "parent" },
+        { from: "p19", to: "p20", type: "parent" }, { from: "p20", to: "p21", type: "parent" },
+        { from: "p21", to: "p22", type: "parent" }, { from: "p22", to: "p23", type: "parent" },
+        { from: "p23", to: "p24", type: "parent" }, { from: "p24", to: "p25", type: "parent" },
+        { from: "p25", to: "p26", type: "parent" }, { from: "p26", to: "p27", type: "parent" },
+        { from: "p27", to: "p28", type: "parent" }, { from: "p28", to: "p29", type: "parent" },
+        { from: "p29", to: "p30", type: "parent" }, { from: "p30", to: "p31", type: "parent" },
+        { from: "p31", to: "p32", type: "parent" }, { from: "p32", to: "p33", type: "parent" },
+        { from: "p33", to: "p34", type: "parent" },
+        { from: "p34", to: "p35", type: "parent" },
+        { from: "p34", to: "m35", type: "parent" },
+        { from: "p75", to: "p76", type: "spouse" },
+        { from: "p76", to: "p77", type: "parent" }
+      ]
+    };
+
+    let appData = JSON.parse(localStorage.getItem('bible_genealogy_db')) || defaultData;
+    let network = null;
+    let selectedNodeId = null;
+
+    function saveLocal() {
+      localStorage.setItem('bible_genealogy_db', JSON.stringify(appData));
+    }
+
+    function renderGraph() {
+      const container = document.getElementById('network-container');
+      const filter = document.getElementById('lineageFilter').value;
+
+      const filteredNodes = appData.nodes.filter(n => {
+        if (filter === 'all') return true;
+        if (filter === 'matthew') return n.lineage === 'common' || n.lineage === 'matthew';
+        if (filter === 'luke') return n.lineage === 'common' || n.lineage === 'luke';
+        return true;
+      });
+
+      const nodeIds = new Set(filteredNodes.map(n => n.id));
+      const filteredEdges = appData.edges.filter(e => nodeIds.has(e.from) && nodeIds.has(e.to));
+
+      const visNodes = new vis.DataSet(filteredNodes.map(n => {
+        let bg = '#f8fafc', border = '#64748b', fontColor = '#0f172a';
+        if (n.lineage === 'matthew') { bg = '#eff6ff'; border = '#3b82f6'; fontColor = '#1e3a8a'; }
+        if (n.lineage === 'luke') { bg = '#fef2f2'; border = '#ef4444'; fontColor = '#991b1b'; }
+
+        return {
+          id: n.id,
+          label: `${n.name}\n(${n.gen}대)`,
+          shape: 'box',
+          margin: 8,
+          color: { background: bg, border: border, highlight: { background: '#fef3c7', border: '#f59e0b' } },
+          font: { color: fontColor, size: 12, face: 'sans-serif', bold: true }
+        };
+      }));
+
+      const visEdges = new vis.DataSet(filteredEdges.map(e => ({
+        from: e.from,
+        to: e.to,
+        arrows: e.type === 'spouse' ? '' : 'to',
+        dashes: e.type === 'spouse',
+        color: { color: e.type === 'spouse' ? '#ec4899' : '#94a3b8' },
+        width: e.type === 'spouse' ? 2 : 1.5
+      })));
+
+      const options = {
+        layout: {
+          hierarchical: {
+            direction: 'UD',
+            sortMethod: 'directed',
+            levelSeparation: 70,
+            nodeSpacing: 100
+          }
+        },
+        interaction: {
+          dragNodes: true,
+          zoomView: true,
+          dragView: true
+        },
+        physics: false
+      };
+
+      if (network) network.destroy();
+      network = new vis.Network(container, { nodes: visNodes, edges: visEdges }, options);
+
+      network.on('click', function(params) {
+        if (params.nodes.length > 0) {
+          showDetail(params.nodes[0]);
+        } else {
+          closeDetail();
+        }
+      });
+    }
+
+    function showDetail(id) {
+      selectedNodeId = id;
+      const node = appData.nodes.find(n => n.id === id);
+      if (!node) return;
+      document.getElementById('detailName').innerText = node.name;
+      document.getElementById('detailGen').innerText = `${node.gen}대`;
+      document.getElementById('detailEra').innerText = node.era || '기타';
+      document.getElementById('detailLineage').innerText = node.lineage === 'matthew' ? '마태복음 (왕통)' : node.lineage === 'luke' ? '누가복음' : '공통';
+      document.getElementById('detailId').innerText = node.id;
+      document.getElementById('detailPanel').classList.remove('translate-y-full');
+    }
+
+    function closeDetail() {
+      document.getElementById('detailPanel').classList.add('translate-y-full');
+      selectedNodeId = null;
+    }
+
+    function openAddModal() {
+      const parentSelect = document.getElementById('parentSelect');
+      parentSelect.innerHTML = appData.nodes.map(n => `<option value="${n.id}">${n.name} (${n.gen}대)</option>`).join('');
+      document.getElementById('addModal').classList.remove('hidden');
+      document.getElementById('addModal').classList.add('flex');
+    }
+
+    function closeAddModal() {
+      document.getElementById('addModal').classList.add('hidden');
+      document.getElementById('addModal').classList.remove('flex');
+    }
+
+    function saveNewPerson() {
+      const name = document.getElementById('newPersonName').value.trim();
+      const parentId = document.getElementById('parentSelect').value;
+      const lineage = document.getElementById('newLineage').value;
+      if (!name) return alert('이름을 입력해주세요.');
+
+      const parentNode = appData.nodes.find(n => n.id === parentId);
+      const newId = 'custom_' + Date.now();
+      const newGen = parentNode ? parentNode.gen + 1 : 1;
+
+      appData.nodes.push({ id: newId, name: name, gen: newGen, era: parentNode ? parentNode.era : 'Unknown', lineage: lineage });
+      appData.edges.push({ from: parentId, to: newId, type: 'parent' });
+
+      saveLocal();
+      closeAddModal();
+      renderGraph();
+    }
+
+    function deleteCurrentNode() {
+      if (!selectedNodeId) return;
+      if (confirm('이 인물을 삭제하시겠습니까? 연결된 선도 함께 삭제됩니다.')) {
+        appData.nodes = appData.nodes.filter(n => n.id !== selectedNodeId);
+        appData.edges = appData.edges.filter(e => e.from !== selectedNodeId && e.to !== selectedNodeId);
+        saveLocal();
+        closeDetail();
+        renderGraph();
+      }
+    }
+
+    function exportData() {
+      const jsonStr = JSON.stringify(appData, null, 2);
+      navigator.clipboard.writeText(jsonStr).then(() => {
+        alert('최신 족보 JSON 데이터가 클립보드에 복사되었습니다. 다른 곳에 백업해 둘 수 있습니다.');
+      }).catch(() => {
+        prompt('아래 JSON 데이터를 복사하세요:', jsonStr);
+      });
+    }
+
+    document.getElementById('lineageFilter').addEventListener('change', renderGraph);
+    window.onload = renderGraph;
+  </script>
+</body>
+</html>
